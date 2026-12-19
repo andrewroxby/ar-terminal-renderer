@@ -780,3 +780,94 @@ test('prime() looks up graphics and the cell without a blocking command', async 
   assert.deepEqual(sync, [])
   done()
 })
+
+// A host can supply Unicode text for a Mermaid fence the renderer does not
+// draw as an image.
+type TextCall = { source: string; width: number; streaming: boolean }
+function textHook(calls: TextCall[] = [], text = 'UNICODE') {
+  return (c: TextCall) => {
+    calls.push(c)
+    return text
+  }
+}
+
+test('mermaid text fallback: graphics off draws the host text, not the fence', () => {
+  const calls: TextCall[] = []
+  const { r, writes, done } = setup({ AR_TERM_RENDER_IMAGES: '0' }, { mermaidText: textHook(calls) })
+  const out = r.transform(`x\n${FLOW}\ny`, { width: 80 })
+  assert.equal(out, 'x\n\nUNICODE\n\ny')
+  assert.deepEqual(calls, [{ source: 'graph TD\n A[Start] --> B[End]', width: 80, streaming: false }])
+  assert.equal(writes.length, 0)
+  done()
+})
+
+test('mermaid text fallback: a null answer leaves the fence, and svg fences never use it', () => {
+  const { r, done } = setup({ AR_TERM_RENDER_IMAGES: '0' }, { mermaidText: () => null })
+  assert.equal(r.transform(FLOW, { width: 80 }), FLOW)
+  const calls: TextCall[] = []
+  const t = setup({ AR_TERM_RENDER_IMAGES: '0' }, { mermaidText: textHook(calls) })
+  assert.match(t.r.transform(fence('Box'), { width: 80 }), /\[figure: Box\]/)
+  assert.equal(calls.length, 0)
+  t.done()
+  done()
+})
+
+test('mermaid text fallback: the host sees the width inside a list item and the streaming flag', () => {
+  const calls: TextCall[] = []
+  const { r, done } = setup({ AR_TERM_RENDER_IMAGES: '0' }, { mermaidText: textHook(calls) })
+  const md = '- item\n\n  ```mermaid\n  graph TD\n   A-->B\n  ```'
+  const out = r.transform(md, { width: 60, streaming: true })
+  assert.equal(calls[0]!.width, 58)
+  assert.equal(calls[0]!.streaming, true)
+  assert.match(out, /^ {2}UNICODE$/m)
+  done()
+})
+
+test('mermaid text fallback: /render off still draws the text for Mermaid only', () => {
+  const calls: TextCall[] = []
+  const { r, done } = setup({ AR_TERM_RENDER_IMAGES: '1' }, { mermaidText: textHook(calls) })
+  r.enabled = false
+  assert.equal(r.transform(`${FLOW}\n\n${fence('Box')}\n\n$$x^2$$`, { width: 80 }), `UNICODE\n\n${fence('Box')}\n\n$$x^2$$`)
+  done()
+})
+
+test('mermaid text fallback: text shows while the image renders, then the image replaces it', opts, async () => {
+  const w = when()
+  const { r, writes, done } = setup({ AR_TERM_RENDER_IMAGES: '1' }, { onReady: w.ready, mermaidText: textHook(), mermaidTimeoutMs: 30_000 })
+  assert.equal(r.transform(FLOW, { width: 80 }), 'UNICODE')
+  await w.wait
+  const out = r.transform(FLOW, { width: 80 })
+  assert.ok(!out.includes('UNICODE'))
+  assert.ok(rowsOf(out).length >= 2)
+  assert.equal(writes.length, 1)
+  r.forget()
+  done()
+})
+
+test('mermaid text fallback: unsupported, unparseable, timed-out and refused diagrams get the text', opts, async () => {
+  const layer = (p: string) => Array.from({ length: 20 }, (_v, i) => `${p}${i}`).join(' & ')
+  const dense = '```mermaid\ngraph TD\n' + [`${layer('a')} --> ${layer('b')}`, `${layer('b')} --> ${layer('c')}`, `${layer('c')} --> ${layer('a')}`].join('\n') + '\n```'
+  const cases: [string, string, Partial<Options>][] = [
+    ['pie', '```mermaid\npie title Pets\n "Dogs" : 5\n```', {}],
+    ['garbage', '```mermaid\nthis is not a diagram\n```', {}],
+    ['timeout', FLOW, { mermaidTimeoutMs: 1 }],
+    ['refused', dense, {}],
+  ]
+  for (const [name, md, extra] of cases) {
+    const { r, writes, done } = setup({ AR_TERM_RENDER_IMAGES: '1' }, { mermaidText: textHook(), ...extra })
+    r.transform(md, { width: 80 })
+    await sleep(600)
+    assert.equal(r.transform(md, { width: 80 }), 'UNICODE', name)
+    assert.equal(writes.length, 0, name)
+    r.forget()
+    done()
+  }
+})
+
+test('mermaid text fallback: the fourth figure in a message gets the text', opts, () => {
+  const { r, done } = setup({ AR_TERM_RENDER_IMAGES: '1' }, { mermaidText: textHook() })
+  const md = [fence('A'), fence('B'), fence('C'), FLOW].join('\n\n')
+  assert.match(r.transform(md, { width: 80 }), /UNICODE$/)
+  r.forget()
+  done()
+})

@@ -4,13 +4,14 @@
 
 declare module '@earendil-works/pi-tui' {
   export function getCellDimensions(): { widthPx: number; heightPx: number }
+  export function getCapabilities(): { hyperlinks: boolean }
 }
 
 declare module '@earendil-works/pi-coding-agent' {
   export interface ExtensionContext {
     ui: {
       notify(message: string, type?: 'info' | 'warning' | 'error'): void
-      theme: { getBgAnsi(color: string): string; getFgAnsi(color: string): string }
+      theme: { getBgAnsi(color: string): string; getFgAnsi(color: string): string; fg(color: string, text: string): string }
       setWidget?(
         key: string,
         factory: (tui: { invalidate(): void; requestRender(force?: boolean): void }) => {

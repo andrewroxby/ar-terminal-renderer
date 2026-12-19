@@ -6,6 +6,7 @@ import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { Renderer, cardColor, guidance, mathColor, mermaidAvailable } from '../core/index.ts'
 import type { Cell, Options } from '../core/index.ts'
+import { mermaidText } from './mermaid-text.ts'
 
 interface Deps {
   renderer?: Renderer
@@ -18,6 +19,8 @@ interface Deps {
   random?: () => number
   env?: NodeJS.ProcessEnv
   mermaidAvailable?: () => boolean
+  // Whether the terminal draws OSC 8 links, for clickable Mermaid labels.
+  hyperlinks?: () => boolean
 }
 
 const REDRAW_JITTER_MS = 2000
@@ -56,6 +59,11 @@ export function install(pi: ExtensionAPI, deps: Deps = {}): Renderer {
           return mathColor(undefined)
         }
       },
+      // Mermaid the renderer does not draw as an image is drawn as Unicode,
+      // as Pi's own renderer would (that one is off, so it does not take the
+      // fence before this extension sees it).
+      mermaidText: ({ source, width, streaming }) =>
+        mermaidText(source, { width, streaming, theme, hyperlinks: deps.hyperlinks?.() ?? false }),
       // A figure that rendered in the background appears when the host
       // rebuilds its transcript.
       onReady: () => {

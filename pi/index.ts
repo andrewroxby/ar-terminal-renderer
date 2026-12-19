@@ -4,7 +4,7 @@
 // fallback.
 
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
-import { getCellDimensions } from '@earendil-works/pi-tui'
+import { getCapabilities, getCellDimensions } from '@earendil-works/pi-tui'
 import { install } from './adapter.ts'
 
 export default function render(pi: ExtensionAPI): void {
@@ -15,6 +15,13 @@ export default function render(pi: ExtensionAPI): void {
         return { w: c.widthPx, h: c.heightPx }
       } catch {
         return undefined
+      }
+    },
+    hyperlinks: () => {
+      try {
+        return getCapabilities().hyperlinks
+      } catch {
+        return false
       }
     },
   })

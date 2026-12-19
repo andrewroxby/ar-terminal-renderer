@@ -28,7 +28,7 @@ function harness(env: NodeJS.ProcessEnv, extra: Record<string, unknown> = {}) {
   const widgets: string[] = []
   const ctx = {
     ui: {
-      theme: { getFgAnsi: () => "", getBgAnsi: () => '\x1b[48;2;20;20;30m' },
+      theme: { getFgAnsi: () => "", getBgAnsi: () => '\x1b[48;2;20;20;30m', fg: (_c: string, t: string) => t },
       notify: (m: string) => notes.push(m),
       setWidget: (key: string, factory: (t: typeof tui) => unknown) => {
         widgets.push(key)
@@ -202,5 +202,59 @@ test('no TMUX, no watcher', () => {
   const h = harness({ AR_TERM_RENDER_IMAGES: '1' })
   h.fire('session_start')
   assert.equal(h.spawned.length, 0)
+  h.cleanup()
+})
+
+
+// install() builds its own Renderer here, so the Mermaid text hook it wires in
+// is the one under test.
+function mermaidHarness(env: NodeJS.ProcessEnv) {
+  const dir = mkdtempSync(join(tmpdir(), 'artr-ad-'))
+  const writes: string[] = []
+  let transformer!: (md: string, ctx: any) => string
+  const api: any = { on: () => {}, registerMarkdownTransformer: (fn: typeof transformer) => (transformer = fn), registerCommand: () => {} }
+  const renderer = install(api, { env, rendererOptions: { write: (d) => writes.push(d), cacheDir: dir, run: () => null, mermaidTimeoutMs: 30_000 } })
+  return {
+    renderer,
+    writes,
+    transform: (md: string, messageType: string) => transformer(md, { messageType, isStreaming: false, availableWidth: 80 }),
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  }
+}
+const PIE_MD = '```mermaid\npie title Pets\n  "Dogs" : 5\n```'
+const FLOW_MD = '```mermaid\nflowchart TD\n  A[Start] --> B[End]\n```'
+
+test('mermaid: graphics off draws Unicode; a pie draws Unicode even with graphics on', { skip: hasRsvg ? false : 'rsvg missing' }, async () => {
+  const off = mermaidHarness({ AR_TERM_RENDER_IMAGES: '0' })
+  assert.match(off.transform(FLOW_MD, 'assistant'), /┌.*Start|Start/)
+  assert.doesNotMatch(off.transform(FLOW_MD, 'assistant'), /mermaid/)
+  off.cleanup()
+
+  const on = mermaidHarness({ AR_TERM_RENDER_IMAGES: '1' })
+  on.transform(PIE_MD, 'assistant')
+  await new Promise((r) => setTimeout(r, 600))
+  const out = on.transform(PIE_MD, 'assistant')
+  assert.match(out, /Dogs/)
+  assert.doesNotMatch(out, /mermaid/)
+  on.renderer.forget()
+  on.cleanup()
+})
+
+test('mermaid: with graphics on a flowchart ends as an image, not Unicode', { skip: hasRsvg ? false : 'rsvg missing' }, async () => {
+  const h = mermaidHarness({ AR_TERM_RENDER_IMAGES: '1' })
+  assert.match(h.transform(FLOW_MD, 'assistant'), /┌/, 'Unicode while the image renders')
+  await h.renderer.idle()
+  const out = h.transform(FLOW_MD, 'assistant')
+  assert.doesNotMatch(out, /┌|mermaid/)
+  assert.ok(out.split('\n').some((l) => l.includes('\u{10EEEE}')))
+  assert.equal(h.writes.length, 1)
+  h.renderer.forget()
+  h.cleanup()
+})
+
+test('mermaid: /render off still draws Unicode', () => {
+  const h = mermaidHarness({ AR_TERM_RENDER_IMAGES: '1' })
+  h.renderer.enabled = false
+  assert.match(h.transform(FLOW_MD, 'assistant'), /┌/)
   h.cleanup()
 })

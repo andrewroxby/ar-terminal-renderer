@@ -22,5 +22,8 @@
   },
   "bin": {
     "ar-term-render": "core/cli.ts"
+  },
+  "dependencies": {
+    "lovely-mermaid": "0.3.3"
   }
 }

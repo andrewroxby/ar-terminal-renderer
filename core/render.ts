@@ -64,6 +64,11 @@ export interface Options {
   // Called when a figure rendered in the background is ready, so the host
   // can rebuild what it drew.
   onReady?: () => void
+  // Text for a Mermaid fence that is not drawn as an image: graphics off,
+  // refused, unsupported, unparseable, timed out, or still rendering. `source`
+  // is the fence body and `width` the columns left for it. Null leaves the
+  // fence as written.
+  mermaidText?: (c: { source: string; width: number; streaming: boolean }) => string | null
   budgetMs?: number
   mermaidTimeoutMs?: number
   lockWaitMs?: number
@@ -121,6 +126,7 @@ const FENCE_KINDS: FenceKind[] = [
 ]
 
 const PENDING = Symbol('pending')
+const MERMAID_ONLY: ReadonlySet<string> = new Set(['mermaid'])
 
 export class Renderer {
   enabled = true
@@ -236,24 +242,25 @@ export class Renderer {
   // `streaming` marks a message that is still growing: each of its texts is
   // seen once, so none is kept.
   transform(markdown: string, ctx: { width: number; streaming?: boolean }): string {
-    if (!this.enabled) return markdown
+    if (!this.enabled && !this.o.mermaidText) return markdown
     if (!/```|~~~|!\[|\$\$|\\\[/.test(markdown)) return markdown
 
     // Pi transforms again on every rebuild, and a transcript holds the same
     // text many times over, so a finished message is kept by its text.
-    const done = this.done.get(markdown)
+    const done = this.enabled ? this.done.get(markdown) : undefined
     if (done && done.ctx === this.context(ctx.width)) {
       for (const d of done.drawn) this.touch(d)
       return done.out
     }
 
-    const blocks = scan(markdown, this.langs)
+    // Switched off, only Mermaid text is still drawn.
+    const blocks = this.enabled ? scan(markdown, this.langs) : scan(markdown, MERMAID_ONLY).filter((b) => b.kind === 'fence')
     if (blocks.length === 0) return markdown
 
     // The budget refills after a quiet spell, not on every call.
     if (this.now() - this.spentAt > BUDGET_WINDOW_MS) this.spent = 0
     this.lockMissed = false
-    const draw = this.available().ok
+    const draw = this.enabled && this.available().ok
     // Draw in document order so the raster budget goes to the first figures.
     let figures = 0
     let maths = 0
@@ -270,7 +277,7 @@ export class Renderer {
     for (let i = blocks.length - 1; i >= 0; i--) {
       const b = blocks[i]!
       const d = drawn[i]
-      const text = d && d !== PENDING ? d.lines.join('\n') : this.fallback(b)
+      const text = d && d !== PENDING ? d.lines.join('\n') : this.fallback(b, Math.max(4, ctx.width - b.indent.length), !!ctx.streaming)
       if (text === null) continue
       // The block's own indentation goes on every row and on the padding, so
       // a block inside a list item stays in it. The blank lines keep the
@@ -282,7 +289,7 @@ export class Renderer {
     }
     // Not kept: a message still waiting on a render or a transmit, and one
     // with a PNG line, whose file can change under the same text.
-    if (!ctx.streaming && !waiting && this.unsent.size === 0 && !blocks.some((b) => b.kind === 'image')) {
+    if (this.enabled && !ctx.streaming && !waiting && this.unsent.size === 0 && !blocks.some((b) => b.kind === 'image')) {
       const keep = drawn.filter((d): d is Drawn => d !== null && d !== PENDING)
       this.remember(markdown, { ctx: this.context(ctx.width), out, drawn: keep, chars: markdown.length + out.length })
     }
@@ -364,10 +371,11 @@ export class Renderer {
   }
 
   // What replaces a block that is not drawn. null leaves the original
-  // text in place, for Pi's own math and Mermaid renderers.
-  private fallback(b: Block): string | null {
+  // text in place, for the host's own math renderer or an unhandled fence.
+  private fallback(b: Block, width: number, streaming: boolean): string | null {
     if (b.kind === 'math') return null
     if (b.kind === 'image') return b.alt ? `[image: ${b.alt} - ${b.path}]` : `[image: ${b.path}]`
+    if (b.lang === 'mermaid') return this.o.mermaidText?.({ source: b.body, width, streaming }) ?? null
     return FENCE_KINDS.find((k) => k.lang === b.lang)?.fallback(b) ?? null
   }
 

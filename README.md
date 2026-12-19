@@ -99,14 +99,25 @@ Bench numbers: `bench/README.md`.
   300 edges or 150 nodes are refused, so no diagram can stall the host. The
   fence shows as text until its picture is ready. Its SVG uses CSS variables and `color-mix()`, which librsvg
   ignores, so `core/cssvars.ts` resolves them first. It supports flowchart,
-  sequence, state, class, ER and xychart; anything else is left for Pi's own
-  Unicode Mermaid.
-- Where graphics are off or rendering fails, math and mermaid fences are left
-  exactly as written, so cellmath and Pi draw them as before. Only svg and png
-  blocks fall back to `[figure: …]` / `[image: …]`.
-- The libraries are bundled by `npm run build` into `core/vendor/*.cjs`
-  (committed) and loaded lazily with `createRequire`, so no `node_modules`
-  is needed at runtime. `npm test` rebuilds them first.
+  sequence, state, class, ER and xychart.
+- A Mermaid fence that is not drawn as an image (graphics off, refused,
+  unsupported such as `pie`, unparseable, timed out, or still rendering) goes to
+  the host's `mermaidText` option when it has one. The Pi adapter sets it to
+  [lovely-mermaid](https://github.com/xl0/lovely-mermaid) (pinned to the
+  version Pi ships), called the way Pi's own Mermaid renderer calls it, so
+  the Unicode art matches Pi's. This holds with `/render off` too. Pi's own
+  Mermaid renderer runs ahead of every extension and would take the fence
+  first, so set `"markdown": {"mermaid": "off"}` in Pi's settings. The
+  Neovim adapter sets no `mermaidText`.
+- Where graphics are off or rendering fails, math fences are left exactly as
+  written, so cellmath and Pi draw them as before, and a Mermaid fence is left
+  as written when the host gives no text for it. Only svg and png blocks fall
+  back to `[figure: …]` / `[image: …]`.
+- The MathJax and Mermaid libraries are bundled by `npm run build` into
+  `core/vendor/*.cjs` (committed) and loaded lazily with `createRequire`, so no
+  `node_modules` is needed for them at runtime. `npm test` rebuilds them first.
+  lovely-mermaid is the one runtime dependency left unbundled, and only the Pi
+  adapter imports it.
 
 ## CLI
 
