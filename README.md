@@ -51,7 +51,9 @@ In assistant messages it draws closed ```` ```svg ```` fences, standalone
   a line such as `transport=ssh graphics=inline` (`graphics=file|inline` draws), else
   the tmux client terminal, else Ghostty/kitty outside tmux.
   `AR_TERM_RENDER_IMAGES=0|1` overrides. Fallback text is `[figure: title]` or
-  `[image: alt - path]`.
+  `[image: alt - path]`. A PNG is scaled to fit; past 16 million pixels that
+  happens in the background, and past 50 million pixels or 10 MB the text says
+  it is too large to draw.
 
 Rendering is budgeted. Synchronous work (conversion and rsvg) stays within
 ~300 ms: no new render starts with less than 100 ms left, no conversion with

@@ -21,7 +21,11 @@ import { sanitizeSvg } from './svg.ts'
 export const MAX_FIGURES = 3
 export const MAX_MATH = 12
 const MAX_PNG_BYTES = 10 * 1024 * 1024
-const MAX_PNG_PIXELS = 16_000_000
+// rsvg-convert decodes a PNG whole, at about 13 bytes a pixel in a process of
+// its own: some 650 MB and half a second at the limit. Past the synchronous
+// limit that always happens in the background.
+const MAX_PNG_PIXELS = 50_000_000
+const MAX_SYNC_PNG_PIXELS = 16_000_000
 const RASTER_BUDGET_MS = 300
 // Sync rendering stays within the budget: no new render starts with less than
 // this much of it left, and a started one is cut off at what remains. The
@@ -145,6 +149,8 @@ export class Renderer {
   private figures = new Lru<string, Drawn>(FIGURE_CAP, (_k, d) => this.sent.delete(d.id))
   private memo = new Lru<string, Drawn | null>(FIGURE_CAP)
   private sources = new Lru<string, Source | null>(SOURCE_CAP)
+  // Why a PNG isn't drawn, by path, for the text shown in its place.
+  private refused = new Lru<string, string>(FIGURE_CAP)
   private done = new Lru<string, Done>(MSG_CAP, (_k, d) => (this.doneChars -= d.chars))
   private doneChars = 0
   private availMemo: { at: number; v: Availability } | null = null
@@ -374,7 +380,11 @@ export class Renderer {
   // text in place, for the host's own math renderer or an unhandled fence.
   private fallback(b: Block, width: number, streaming: boolean): string | null {
     if (b.kind === 'math') return null
-    if (b.kind === 'image') return b.alt ? `[image: ${b.alt} - ${b.path}]` : `[image: ${b.path}]`
+    if (b.kind === 'image') {
+      const why = this.refused.get(b.path)
+      const what = why ? `${b.path} (${why})` : b.path
+      return b.alt ? `[image: ${b.alt} - ${what}]` : `[image: ${what}]`
+    }
     if (b.lang === 'mermaid') return this.o.mermaidText?.({ source: b.body, width, streaming }) ?? null
     return FENCE_KINDS.find((k) => k.lang === b.lang)?.fallback(b) ?? null
   }
@@ -388,6 +398,7 @@ export class Renderer {
 
     let key: string
     let expensive = false
+    let background = false
     let make: () => Source | null = () => null
     // Set for kinds that convert in the Mermaid worker.
     let makeAsync: (() => Promise<Source | null | undefined>) | null = null
@@ -434,15 +445,23 @@ export class Renderer {
       try {
         fd = openSync(b.path, constants.O_RDONLY | constants.O_NONBLOCK)
       } catch {
+        this.refused.set(b.path, '')
         return null
       }
       try {
         const st = fstatSync(fd)
-        if (!st.isFile() || st.size > MAX_PNG_BYTES) return null
+        if (!st.isFile()) return null
+        if (st.size > MAX_PNG_BYTES) {
+          this.refused.set(b.path, `too large to draw: ${Math.round(st.size / 1024 / 1024)} MB`)
+          return null
+        }
         key = `i|${b.path}|${st.mtimeMs}|${st.size}|${geom}`
         if (this.memo.has(key)) return this.fromMemo(key)
         const dim = pngSize(fd)
-        const data = dim ? readFileSync(fd) : null
+        const fits = dim !== null && dim.w * dim.h <= MAX_PNG_PIXELS
+        this.refused.set(b.path, dim && !fits ? `too large to draw: ${dim.w}x${dim.h}` : '')
+        background = fits && dim.w * dim.h > MAX_SYNC_PNG_PIXELS
+        const data = fits ? readFileSync(fd) : null
         make = () =>
           dim && data
             ? {
@@ -515,7 +534,7 @@ export class Renderer {
     let hit = lookup(ro)
     if (hit.state === 'miss') {
       const left = this.budget() - this.spent
-      if (left < MIN_SYNC_MS) {
+      if (background || left < MIN_SYNC_MS) {
         this.enqueue(key, async () => (await renderAsync(ro)) !== null)
         return PENDING
       }
@@ -690,13 +709,12 @@ function prevLineNonBlank(s: string, start: number): boolean {
   return s.slice(from, start - 1).trim() !== ''
 }
 
-// Width and height from the IHDR of an open file. Refuses signatures that
-// are not PNG and images that would decode to more than MAX_PNG_PIXELS.
+// Width and height from the IHDR of an open file, or null when it isn't a PNG.
 function pngSize(fd: number): { w: number; h: number } | null {
   const buf = Buffer.alloc(24)
   if (readSync(fd, buf, 0, 24, 0) < 24) return null
   if (buf.toString('latin1', 1, 4) !== 'PNG') return null
   const w = buf.readUInt32BE(16)
   const h = buf.readUInt32BE(20)
-  return w > 0 && h > 0 && w * h <= MAX_PNG_PIXELS ? { w, h } : null
+  return w > 0 && h > 0 ? { w, h } : null
 }

@@ -1,9 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readdirSync, utimesSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { crc32, deflateSync } from 'node:zlib'
 import { Renderer, type Options } from './render.ts'
 import { PLACEHOLDER } from './kitty.ts'
 
@@ -245,10 +246,48 @@ function pngWith(w: number, h: number): Buffer {
   return b
 }
 
-test('a PNG that would decode past 16M pixels, a fifo and a directory are refused', opts, () => {
+function whitePng(w: number, h: number): Buffer {
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data])
+    const out = Buffer.alloc(body.length + 8)
+    out.writeUInt32BE(data.length, 0)
+    body.copy(out, 4)
+    out.writeUInt32BE(crc32(body), body.length + 4)
+    return out
+  }
+  const head = pngWith(w, h).subarray(16, 24)
+  const rows = Buffer.alloc((1 + w) * h, 255)
+  for (let y = 0; y < h; y++) rows[y * (1 + w)] = 0
+  return Buffer.concat([
+    pngWith(w, h).subarray(0, 8),
+    chunk('IHDR', Buffer.concat([head, Buffer.from([8, 0, 0, 0, 0])])),
+    chunk('IDAT', deflateSync(rows)),
+    chunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
+test('a PNG past 16M pixels is drawn in the background, scaled to fit', opts, async () => {
+  const { r, dir, done } = setup()
+  const big = join(dir, 'big.png')
+  writeFileSync(big, whitePng(10_000, 4000))
+  const line = `![big](${big})`
+  const t0 = Date.now()
+  assert.equal(r.transform(line, { width: 80 }).trim(), `[image: big - ${big}]`)
+  assert.ok(Date.now() - t0 < 100, `blocked for ${Date.now() - t0} ms`)
+  await r.idle()
+  assert.doesNotMatch(r.transform(line, { width: 80 }), /\[image/)
+  done()
+})
+
+test('a PNG that would decode past 50M pixels, a fifo and a directory are refused', opts, () => {
   const { r, dir, done } = setup()
   const bomb = join(dir, 'bomb.png')
-  writeFileSync(bomb, pngWith(5000, 5000))
+  writeFileSync(bomb, pngWith(10_000, 5001))
+  const refused = `[image: ${bomb} (too large to draw: 10000x5001)]`
+  assert.equal(r.transform(`![](${bomb})`, { width: 80 }).trim(), refused)
+  // The reason survives the remembered refusal, and goes with the file.
+  assert.equal(r.transform(`![](${bomb})`, { width: 80 }).trim(), refused)
+  unlinkSync(bomb)
   assert.equal(r.transform(`![](${bomb})`, { width: 80 }).trim(), `[image: ${bomb}]`)
 
   const fifo = join(dir, 'pipe.png')
