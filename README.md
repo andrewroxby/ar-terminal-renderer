@@ -94,7 +94,9 @@ Bench numbers: `bench/README.md`.
   like) are left out, because MathJax keeps definitions for the life of the
   process; a block that uses one keeps its text. Math is drawn without a card,
   in the theme's text color, at 0.8 em per cell height (about the size of the
-  terminal's own letters).
+  terminal's own letters). A theme whose text color is a palette number gets a
+  dark card behind the math instead, because one image cannot suit both a dark
+  and a light terminal.
   `\tag{n}` becomes trailing text. Up to 12 per message.
 - **Mermaid** goes through `beautiful-mermaid` onto the card (catppuccin-mocha
   palette). Layout runs in a worker thread with a 2 s limit, and sources over

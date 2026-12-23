@@ -60,6 +60,15 @@ test('math layout: 0.8 em per cell height, indented, shrinks only to fit', () =>
   assert.equal(layoutMath(2500, 1250, 80, cell).left, 0)
 })
 
+test('a math card reaches around the math without moving it', () => {
+  const cell = { w: 9, h: 18 }
+  const bare = layoutMath(2500, 1250, 80, cell, 3)
+  const carded = layoutMathOrNull(2500, 1250, 80, cell, 3, true)!
+  assert.equal(carded.left, bare.left)
+  assert.equal(carded.cols, bare.cols + 1)
+  assert.equal(carded.cardX, bare.left - cell.w)
+})
+
 test('math that would shrink under the indent sits flush left at full width', () => {
   const cell = { w: 9, h: 18 }
   // Too wide for 40 columns: indenting would shrink it.

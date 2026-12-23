@@ -62,8 +62,10 @@ export interface Options {
   cacheDir?: string
   cellFallback?: () => Cell | undefined
   card?: () => string
-  // Text color for display math, which is drawn without a card.
+  // Text color for display math, and the card it is drawn on: null draws it
+  // straight on the terminal background.
   mathColor?: () => string
+  mathCard?: () => string | null
   now?: () => number
   // Called when a figure rendered in the background is ready, so the host
   // can rebuild what it drew.
@@ -358,7 +360,7 @@ export class Renderer {
   private context(width: number): string {
     const a = this.available()
     const c = this.cell()
-    return `${width}|${a.ok}|${a.mode ?? ''}|${c.w}x${c.h}|${this.o.card?.() ?? DEFAULT_CARD}|${this.o.mathColor?.() ?? DEFAULT_MATH}`
+    return `${width}|${a.ok}|${a.mode ?? ''}|${c.w}x${c.h}|${this.o.card?.() ?? DEFAULT_CARD}|${this.o.mathColor?.() ?? DEFAULT_MATH}|${this.o.mathCard?.() ?? ''}`
   }
 
   private remember(text: string, d: Done): void {
@@ -393,6 +395,7 @@ export class Renderer {
     const cell = this.cell()
     const card = this.o.card?.() ?? DEFAULT_CARD
     const mathColor = this.o.mathColor?.() ?? DEFAULT_MATH
+    const mathCard = this.o.mathCard?.() ?? null
     const indent = b.kind === 'math' ? this.indent.math : this.indent.figure
     const geom = `${width}|${cell.w}x${cell.h}|${indent}|${card}|${mathColor}`
 
@@ -409,7 +412,7 @@ export class Renderer {
       const digest = createHash('sha256').update((b.kind === 'fence' ? b.lang : '$$') + '\0' + b.body).digest('hex')
       expensive = b.kind === 'math'
       skey = `${b.kind === 'fence' ? b.lang : 'math'}|${digest}|${card}|${mathColor}`
-      key = `${skey}|${width}|${cell.w}x${cell.h}|${indent}`
+      key = `${skey}|${width}|${cell.w}x${cell.h}|${indent}|${mathCard ?? ''}`
       if (b.kind === 'math') {
         make = () => {
           const m = mathToSvg(b.body, mathColor, true, this.cacheDir)
@@ -485,9 +488,9 @@ export class Renderer {
     const finish = (src: Source): RasterOptions | null => {
       const layout: Layout | null =
         src.style === 'math'
-          ? layoutMath(src.vw, src.vh, width, cell, indent)
+          ? layoutMath(src.vw, src.vh, width, cell, indent, mathCard !== null)
           : computeLayout(src.vw, src.vh, width, cell, src.maxScale, indent)
-      return layout && { svg: src.svg, layout, bg: src.style === 'math' ? null : card, cacheDir: this.cacheDir }
+      return layout && { svg: src.svg, layout, bg: src.style === 'math' ? mathCard : card, cacheDir: this.cacheDir }
     }
     const rasterAsync = async (src: Source): Promise<boolean> => {
       const ro = finish(src)

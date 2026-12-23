@@ -80,24 +80,26 @@ export function layout(vw: number, vh: number, width: number, cell: Cell, maxSca
 }
 
 // Display math is set at 0.8 em per cell height, which roughly matches the
-// terminal font's own letters, with no card, and shrunk only when it would
+// terminal font's own letters, and shrunk only when it would
 // overflow the box. vw and vh are in MathJax's 1000-units-per-em space.
 // Below MATH_EM_FLOOR em per cell height it is too small to read, so the
 // layout is refused (null) and the caller leaves the text for cellmath.
 export const MATH_EM = 0.8
 export const MATH_EM_FLOOR = 0.5
 
-export function layoutMath(vw: number, vh: number, width: number, cell: Cell, indent = 0): Layout | null {
+export function layoutMath(vw: number, vh: number, width: number, cell: Cell, indent = 0, card = false): Layout | null {
   const fit = (ind: number): Fit => {
     const maxCols = Math.max(1, Math.min(width - 2 - ind, MAX_COLS))
     const scale = Math.min((cell.h * MATH_EM) / 1000, (maxCols * cell.w) / vw, (MAX_ROWS * cell.h) / vh)
     const fitW = Math.max(1, Math.round(vw * scale))
     const fitH = Math.max(1, Math.round(vh * scale))
-    const cols = ind + Math.max(1, Math.min(maxCols, Math.ceil(fitW / cell.w)))
+    // A card reaches one cell past the math on each side that has room, so the
+    // math itself sits where it would without one.
+    const cols = ind + Math.max(1, Math.min(maxCols, Math.ceil(fitW / cell.w))) + (card ? 1 : 0)
     const rows = Math.max(1, Math.min(MAX_ROWS, Math.ceil(fitH / cell.h)))
     const pxW = cols * cell.w
     const pxH = rows * cell.h
-    return { scale, l: { cols, rows, pxW, pxH, fitW, fitH, left: ind * cell.w, top: Math.floor((pxH - fitH) / 2), cardX: 0 } }
+    return { scale, l: { cols, rows, pxW, pxH, fitW, fitH, left: ind * cell.w, top: Math.floor((pxH - fitH) / 2), cardX: card ? Math.max(0, ind - 1) * cell.w : 0 } }
   }
   const best = indentedUnlessShrunk(fit, indent)
   return best.scale < (cell.h * MATH_EM_FLOOR) / 1000 - 1e-9 ? null : best.l

@@ -16,10 +16,20 @@ export function cardColor(bgAnsi: string | undefined): string {
 
 export const DEFAULT_MATH = '#d4d4d4'
 
-// Math is drawn without a card, straight on the terminal background, so it
-// takes the theme's text color as is, dark or light. Only an unparseable
-// color falls back.
+// A theme color given as a palette number ("\x1b[38;5;117m") is whatever each
+// terminal says it is, and one image cannot follow two terminals. Math then
+// gets a card of its own, with ink to suit it.
+export const MATH_CARD = '#1f1f28'
+export const MATH_CARD_INK = '#dedede'
+
+const indexed = (fgAnsi: string | undefined): boolean => /38;5;\d+/.test(fgAnsi ?? '')
+
+export const mathCard = (fgAnsi: string | undefined): string | null => (indexed(fgAnsi) ? MATH_CARD : null)
+
+// Otherwise math is drawn straight on the terminal background, so it takes the
+// theme's text color as is, dark or light. Only an unparseable color falls back.
 export function mathColor(fgAnsi: string | undefined): string {
+  if (indexed(fgAnsi)) return MATH_CARD_INK
   const m = fgAnsi ? /38;2;(\d+);(\d+);(\d+)/.exec(fgAnsi) : null
   if (!m) return DEFAULT_MATH
   const [r, g, b] = [Number(m[1]), Number(m[2]), Number(m[3])]

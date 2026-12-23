@@ -4,7 +4,7 @@
 
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
-import { Renderer, cardColor, guidance, mathColor, mermaidAvailable } from '../core/index.ts'
+import { Renderer, cardColor, guidance, mathCard, mathColor, mermaidAvailable } from '../core/index.ts'
 import type { Cell, Options } from '../core/index.ts'
 import { mermaidText } from './mermaid-text.ts'
 
@@ -57,6 +57,13 @@ export function install(pi: ExtensionAPI, deps: Deps = {}): Renderer {
           return mathColor(theme?.getFgAnsi('text'))
         } catch {
           return mathColor(undefined)
+        }
+      },
+      mathCard: () => {
+        try {
+          return mathCard(theme?.getFgAnsi('text'))
+        } catch {
+          return null
         }
       },
       // Mermaid the renderer does not draw as an image is drawn as Unicode,
