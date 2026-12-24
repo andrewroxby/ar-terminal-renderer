@@ -51,7 +51,7 @@ In assistant messages it draws closed ```` ```svg ```` fences, standalone
   a line such as `transport=ssh graphics=inline` (`graphics=file|inline` draws), else
   the tmux client terminal, else Ghostty/kitty outside tmux.
   `AR_TERM_RENDER_IMAGES=0|1` overrides. Fallback text is `[figure: title]` or
-  `[image: alt - path]`. A tmux control-mode client viewing the session (an app
+  `[image: alt - path]`. A tmux control-mode client whose session holds the pane (an app
   such as Remux on a phone; watchers attached with `no-output` or `read-only`
   aside) is always sent the image bytes, because it cannot open this machine's
   files. It reports no cell size either, so where the assumed cell is small its

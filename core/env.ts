@@ -38,7 +38,7 @@ async function driveAsync<T>(g: Probe<T>, run: RunAsync): Promise<T> {
 // mode says how image data should travel: `file` hands the terminal a path
 // (a local client sharing this filesystem), `inline` sends the bytes.
 // control: a tmux control-mode client (an app such as Remux on a phone) is
-// viewing this session. It can't open this machine's files, reports no cell
+// viewing the pane's window. It can't open this machine's files, reports no cell
 // size, and drops output that arrives while it is still loading the pane.
 export interface Availability {
   ok: boolean
@@ -60,21 +60,25 @@ export function detectGraphicsAsync(env: NodeJS.ProcessEnv, run: RunAsync): Prom
 function* probeGraphics(env: NodeJS.ProcessEnv): Probe<Availability> {
   const a = yield* detect(env)
   if (!a.ok) return a
-  const control = env.TMUX ? hasControlViewer(yield ['tmux', clientsArgs(env.TMUX_PANE)]) : false
+  const control = env.TMUX ? hasControlViewer(yield ['tmux', CLIENTS], env.TMUX_PANE) : false
   // AR_TERM_RENDER_TRANSPORT=inline|file forces the transport.
   const forced = env.AR_TERM_RENDER_TRANSPORT
   const mode = forced === 'inline' || forced === 'file' ? forced : control ? 'inline' : (a.mode ?? 'inline')
   return { ...a, mode, control }
 }
 
-// The clients of the pane's session, one per line.
-const clientsArgs = (pane: string | undefined): string[] => ['list-clients', ...(pane ? ['-t', pane] : []), '-F', '#{client_control_mode} #{client_flags}']
+// Each client with the panes of its session. All clients are listed, because
+// several sessions can hold one pane (a grouped session, a linked window) and
+// `-t <pane>` answers for only one of them.
+const CLIENTS = ['list-clients', '-F', '#{client_control_mode} #{client_flags} #{W:#{P:#{pane_id} }}']
 
-// A control client with no-output or read-only only watches the server.
-function hasControlViewer(clients: string | null): boolean {
+// Whether a control client's session holds the pane. One with no-output or
+// read-only only watches the server.
+function hasControlViewer(clients: string | null, pane: string | undefined): boolean {
   return (clients ?? '').split('\n').some((line) => {
-    const [control, flags = ''] = line.split(' ')
-    return control === '1' && !flags.split(',').some((f) => f === 'no-output' || f === 'read-only')
+    const [control, flags = '', ...panes] = line.split(' ')
+    if (control !== '1' || flags.split(',').some((f) => f === 'no-output' || f === 'read-only')) return false
+    return !pane || panes.includes(pane)
   })
 }
 
