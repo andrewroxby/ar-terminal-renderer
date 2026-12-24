@@ -24,6 +24,9 @@ interface Deps {
 }
 
 const REDRAW_JITTER_MS = 2000
+// How long a control-mode client is given to load a pane before it is sent
+// images. It drops any that arrive sooner.
+const CONTROL_SETTLE_MS = 5000
 const WATCH_BACKOFF_MS = 10_000
 
 export function install(pi: ExtensionAPI, deps: Deps = {}): Renderer {
@@ -100,6 +103,15 @@ export function install(pi: ExtensionAPI, deps: Deps = {}): Renderer {
   let watcher: ChildProcess | undefined
   let stopped = true
   let jitter: unknown
+  const after = (ms: number, fn: () => void): void => {
+    const t = later(fn, ms)
+    t.unref?.()
+    jitter = t
+  }
+  const resend = (): void => {
+    jitter = undefined
+    renderer.redraw()
+  }
   const watch = (): void => {
     if (stopped || !env.TMUX) return
     const started = now()
@@ -112,12 +124,7 @@ export function install(pi: ExtensionAPI, deps: Deps = {}): Renderer {
       let delay = WATCH_BACKOFF_MS
       if (code === 0) {
         if (jitter !== undefined) cancel(jitter)
-        const t = later(() => {
-          jitter = undefined
-          renderer.redraw()
-        }, Math.floor(random() * REDRAW_JITTER_MS))
-        t.unref?.()
-        jitter = t
+        after(Math.floor(random() * REDRAW_JITTER_MS), () => (renderer.recheck().control ? after(CONTROL_SETTLE_MS, resend) : resend()))
         // A wait that returned at once is a failure, not a signal.
         if (now() - started > 200) delay = 0
       }

@@ -37,10 +37,14 @@ async function driveAsync<T>(g: Probe<T>, run: RunAsync): Promise<T> {
 
 // mode says how image data should travel: `file` hands the terminal a path
 // (a local client sharing this filesystem), `inline` sends the bytes.
+// control: a tmux control-mode client (an app such as Remux on a phone) is
+// viewing this session. It can't open this machine's files, reports no cell
+// size, and drops output that arrives while it is still loading the pane.
 export interface Availability {
   ok: boolean
   reason: string
   mode?: 'file' | 'inline'
+  control?: boolean
 }
 
 const KITTY_TERMS = ['ghostty', 'kitty', 'wezterm']
@@ -56,10 +60,22 @@ export function detectGraphicsAsync(env: NodeJS.ProcessEnv, run: RunAsync): Prom
 function* probeGraphics(env: NodeJS.ProcessEnv): Probe<Availability> {
   const a = yield* detect(env)
   if (!a.ok) return a
+  const control = env.TMUX ? hasControlViewer(yield ['tmux', clientsArgs(env.TMUX_PANE)]) : false
   // AR_TERM_RENDER_TRANSPORT=inline|file forces the transport.
   const forced = env.AR_TERM_RENDER_TRANSPORT
-  const mode = forced === 'inline' || forced === 'file' ? forced : (a.mode ?? 'inline')
-  return { ...a, mode }
+  const mode = forced === 'inline' || forced === 'file' ? forced : control ? 'inline' : (a.mode ?? 'inline')
+  return { ...a, mode, control }
+}
+
+// The clients of the pane's session, one per line.
+const clientsArgs = (pane: string | undefined): string[] => ['list-clients', ...(pane ? ['-t', pane] : []), '-F', '#{client_control_mode} #{client_flags}']
+
+// A control client with no-output or read-only only watches the server.
+function hasControlViewer(clients: string | null): boolean {
+  return (clients ?? '').split('\n').some((line) => {
+    const [control, flags = ''] = line.split(' ')
+    return control === '1' && !flags.split(',').some((f) => f === 'no-output' || f === 'read-only')
+  })
 }
 
 function* detect(env: NodeJS.ProcessEnv): Probe<Availability> {

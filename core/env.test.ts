@@ -46,6 +46,16 @@ test('transport mode: file only for a local viewer, inline otherwise, env can fo
   assert.equal(detectGraphics({ ...t, AR_TERM_RENDER_TRANSPORT: 'file' }, tmuxRun('graphics=inline')).mode, 'file')
 })
 
+test('a control-mode client on the session means inline, watchers aside', () => {
+  const run = (clients: string): Run => (_c, args) => (args[0] === 'list-clients' ? clients : args.includes('@viewer') ? 'transport=local graphics=file' : null)
+  const see = (clients: string) => detectGraphics({ TMUX: 'x', TMUX_PANE: '%1' }, run(clients))
+  const mac = '0 attached,focused,UTF-8'
+  assert.deepEqual([see(mac).mode, see(mac).control], ['file', false])
+  const both = see(`${mac}\n1 attached,control-mode,UTF-8`)
+  assert.deepEqual([both.mode, both.control], ['inline', true])
+  for (const flag of ['no-output', 'read-only']) assert.equal(see(`${mac}\n1 attached,control-mode,${flag}`).control, false, flag)
+})
+
 test('indents are integers 0-8, else the defaults: 2 for figures, 3 for math', () => {
   assert.deepEqual(indentFromEnv({}), { figure: 2, math: 3 })
   assert.equal(indentFromEnv({ AR_TERM_RENDER_INDENT: '3' }).figure, 3)

@@ -179,6 +179,21 @@ test('watcher: waits on tmux, redraws after jitter, respawns; failures back off'
   h.cleanup()
 })
 
+test('watcher: a control client is given time to load before the resend', () => {
+  const h = harness({ AR_TERM_RENDER_IMAGES: '1', TMUX: '/tmp/x,1,0' })
+  let redraws = 0
+  h.renderer.redraw = () => (redraws++, 0)
+  h.renderer.recheck = () => ({ ok: true, reason: '', control: true })
+  h.fire('session_start')
+  h.setClock(5000)
+  h.spawned[0]!.emit('exit', 0)
+  h.timers.find((t) => t.ms === 1000)!.fn()
+  assert.equal(redraws, 0)
+  h.timers.find((t) => t.ms === 5000)!.fn()
+  assert.equal(redraws, 1)
+  h.cleanup()
+})
+
 test('watcher: shutdown kills the wait, cancels a pending redraw and never respawns', () => {
   const h = harness({ AR_TERM_RENDER_IMAGES: '1', TMUX: '/tmp/x,1,0' })
   let redraws = 0

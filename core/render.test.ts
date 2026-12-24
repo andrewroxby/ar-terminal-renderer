@@ -66,6 +66,46 @@ test('redraw resends known images', opts, () => {
   done()
 })
 
+test('PNG lines have their own cap (12), and the ones past it are counted and named', opts, () => {
+  const { r, writes, dir } = setup(undefined, { budgetMs: 60_000 })
+  const lines = Array.from({ length: 14 }, (_, i) => {
+    const p = join(dir, `${i}.png`)
+    spawnSync('rsvg-convert', ['-o', p], { input: `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="${20 + i}"><rect width="40" height="${20 + i}"/></svg>` })
+    return `![shot ${i}](${p})`
+  })
+  const out = r.transform([...lines, '```svg\n<svg viewBox="0 0 9 9"><rect width="9" height="9"/></svg>\n```'].join('\n\n'), { width: 80 })
+  assert.equal(writes.length, 13)
+  assert.equal(out.match(/pictures not drawn/g)?.length, 1)
+  assert.match(out, /\[2 of 14 pictures not drawn: the limit is 12 per message\]\n\n\[image: shot 12 - .*12\.png\]/)
+  assert.match(out, /\[image: shot 13 - .*13\.png\]/)
+})
+
+test('a control client gets twice the pixels in the same cells', opts, () => {
+  const draw = (control: boolean) => {
+    const made = setup({ TMUX: '/tmp/x,1,0' }, { run: (_c, a) => (a[0] === 'list-clients' ? (control ? '1 attached' : '0 attached') : a.includes('@viewer') ? 'graphics=inline' : null), cellFallback: () => ({ w: 9, h: 18 }) })
+    const out = made.r.transform(fence('Box'), { width: 55 })
+    const png = Buffer.from([...made.writes.join('').matchAll(/_G[^;]*;([^\x1b]*)/g)].map((m) => m[1]).join(''), 'base64')
+    return { rows: out.replace(/38;2;[0-9;]+m/g, ''), w: png.readUInt32BE(16), h: png.readUInt32BE(20) }
+  }
+  const terminal = draw(false)
+  const phone = draw(true)
+  assert.equal(phone.rows, terminal.rows)
+  assert.deepEqual([phone.w, phone.h], [terminal.w * 2, terminal.h * 2])
+})
+
+test('redraw asks the host to rebuild only if figures were left as text', opts, () => {
+  let viewer = 'transport=none'
+  let rebuilds = 0
+  const { r } = setup({ TMUX: '/tmp/x,1,0' }, { run: (_c, a) => (a.includes('@viewer') ? viewer : null), onReady: () => rebuilds++ })
+  r.transform(fence('Box'), { width: 55 })
+  r.redraw()
+  assert.equal(rebuilds, 0)
+  viewer = 'graphics=inline'
+  r.redraw()
+  r.redraw()
+  assert.equal(rebuilds, 1)
+})
+
 test('cap: the fourth figure in a message falls back to text', opts, () => {
   const { r, done } = setup()
   const md = ['A', 'B', 'C', 'D'].map((t) => fence(t)).join('\n\n')

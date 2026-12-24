@@ -51,7 +51,15 @@ In assistant messages it draws closed ```` ```svg ```` fences, standalone
   a line such as `transport=ssh graphics=inline` (`graphics=file|inline` draws), else
   the tmux client terminal, else Ghostty/kitty outside tmux.
   `AR_TERM_RENDER_IMAGES=0|1` overrides. Fallback text is `[figure: title]` or
-  `[image: alt - path]`. A PNG is scaled to fit; past 16 million pixels that
+  `[image: alt - path]`. A tmux control-mode client viewing the session (an app
+  such as Remux on a phone; watchers attached with `no-output` or `read-only`
+  aside) is always sent the image bytes, because it cannot open this machine's
+  files. It reports no cell size either, so where the assumed cell is small its
+  images are drawn with twice the pixels in the same cells. It drops what
+  arrives while it is still loading a pane, so the resend for it waits 5 s.
+- One message draws at most 3 `svg` and Mermaid figures, 12 PNG lines and 12
+  math blocks. The rest keep their text, and a line counts the PNGs left out.
+- A PNG is scaled to fit; past 16 million pixels that
   happens in the background, and past 50 million pixels or 10 MB the text says
   it is too large to draw.
 
@@ -167,8 +175,7 @@ width minus one. It waits for background renders, writes the image data, then
 prints the transformed Markdown (prose stays raw) and exits, leaving the images
 on screen. Compare indents with `AR_TERM_RENDER_INDENT=3 ar-term-render demo`
 (or `AR_TERM_RENDER_MATH_INDENT` for math).
-The sample has no PNG line, because the renderer draws at most three figures
-per message.
+The sample has no PNG line.
 
 ## Pi
 

@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { DEFAULT_CARD, DEFAULT_MATH } from './color.ts'
 import { defaultRun, defaultRunAsync, detectGraphics, detectGraphicsAsync, indentFromEnv, tmuxCell, tmuxCellAsync, type Availability, type Run, type RunAsync } from './env.ts'
-import { DEFAULT_CELL, layout as computeLayout, layoutMath, type Cell, type Layout } from './layout.ts'
+import { DEFAULT_CELL, denser, layout as computeLayout, layoutMath, type Cell, type Layout } from './layout.ts'
 import { mathLoaded, mathToSvg } from './math.ts'
 import { MermaidRunner, mermaidAvailable, mermaidStamp, refuseMermaid } from './mermaid.ts'
 import { placeholderRows, transmit, transmitFile } from './kitty.ts'
@@ -18,8 +18,14 @@ import { scan, type Block } from './scan.ts'
 import { srcGet, srcKey, srcPut } from './srccache.ts'
 import { sanitizeSvg } from './svg.ts'
 
+// Per message. A figure costs a conversion and can stall a layout, so those
+// are few. A PNG is only scaled and sent.
 export const MAX_FIGURES = 3
+export const MAX_IMAGES = 12
 export const MAX_MATH = 12
+// The cell width in pixels that images for a control client are drawn to at
+// least, when the size tmux reports or the host guesses is smaller.
+const CONTROL_CELL_W = 18
 const MAX_PNG_BYTES = 10 * 1024 * 1024
 // rsvg-convert decodes a PNG whole, at about 13 bytes a pixel in a process of
 // its own: some 650 MB and half a second at the limit. Past the synchronous
@@ -146,6 +152,8 @@ export class Renderer {
   private now: () => number
   private langs: Set<string>
   private sent = new Set<number>()
+  // Set when a figure was left as text because nothing could show it.
+  private missed = false
   // Figures by (png path, cols, rows). Width changes that leave the layout
   // alone land on the same entry, so they neither re-id nor re-send.
   private figures = new Lru<string, Drawn>(FIGURE_CAP, (_k, d) => this.sent.delete(d.id))
@@ -240,7 +248,7 @@ export class Renderer {
         const was = [this.availMemo?.v, this.cellMemo?.v] as const
         this.availMemo = { at: t, v: a }
         this.cellMemo = { at: t, v: cell }
-        const same = was[0] && was[1] && was[0].ok === a.ok && was[0].mode === a.mode && was[1].w === cell.w && was[1].h === cell.h
+        const same = was[0] && was[1] && was[0].ok === a.ok && was[0].mode === a.mode && was[0].control === a.control && was[1].w === cell.w && was[1].h === cell.h
         if (!same && was[0]) o.onReady?.()
       })
       .catch(() => {})
@@ -269,24 +277,30 @@ export class Renderer {
     if (this.now() - this.spentAt > BUDGET_WINDOW_MS) this.spent = 0
     this.lockMissed = false
     const draw = this.enabled && this.available().ok
+    if (this.enabled && !draw) this.missed = true
     // Draw in document order so the raster budget goes to the first figures.
     let figures = 0
+    let images = 0
     let maths = 0
     let waiting = false
     const drawn = blocks.map((b) => {
       if (!draw) return null
       // A list item's indent is about what its marker takes from the width.
       const width = Math.max(4, ctx.width - b.indent.length)
-      const d = b.kind === 'math' ? (maths++ < MAX_MATH ? this.draw(b, width) : null) : figures++ < MAX_FIGURES ? this.draw(b, width) : null
+      const within = b.kind === 'math' ? maths++ < MAX_MATH : b.kind === 'image' ? images++ < MAX_IMAGES : figures++ < MAX_FIGURES
+      const d = within ? this.draw(b, width) : null
       if (d === PENDING) waiting = true
       return d
     })
+    // The first PNG past the cap says how many were left out.
+    const over = draw && images > MAX_IMAGES ? blocks.filter((b) => b.kind === 'image')[MAX_IMAGES] : undefined
     let out = markdown
     for (let i = blocks.length - 1; i >= 0; i--) {
       const b = blocks[i]!
       const d = drawn[i]
-      const text = d && d !== PENDING ? d.lines.join('\n') : this.fallback(b, Math.max(4, ctx.width - b.indent.length), !!ctx.streaming)
+      let text = d && d !== PENDING ? d.lines.join('\n') : this.fallback(b, Math.max(4, ctx.width - b.indent.length), !!ctx.streaming)
       if (text === null) continue
+      if (b === over) text = `[${images - MAX_IMAGES} of ${images} pictures not drawn: the limit is ${MAX_IMAGES} per message]\n\n${text}`
       // The block's own indentation goes on every row and on the padding, so
       // a block inside a list item stays in it. The blank lines keep the
       // rows out of a neighboring paragraph.
@@ -317,7 +331,9 @@ export class Renderer {
   }
 
   // Sends the most recently used images again, for a client that attached
-  // late or a terminal that lost its store. Returns how many were sent.
+  // late or a terminal that lost its store. Returns how many were sent. If
+  // figures were left as text and can be drawn now, the host is told to
+  // rebuild.
   redraw(): number {
     this.sent.clear()
     this.lookupGen++
@@ -326,6 +342,10 @@ export class Renderer {
     this.lockMissed = false
     const recent = this.figures.values().slice(-MAX_RESEND)
     for (const d of recent) this.send(d)
+    if (this.missed && this.available().ok) {
+      this.missed = false
+      this.o.onReady?.()
+    }
     return recent.length
   }
 
@@ -360,7 +380,7 @@ export class Renderer {
   private context(width: number): string {
     const a = this.available()
     const c = this.cell()
-    return `${width}|${a.ok}|${a.mode ?? ''}|${c.w}x${c.h}|${this.o.card?.() ?? DEFAULT_CARD}|${this.o.mathColor?.() ?? DEFAULT_MATH}|${this.o.mathCard?.() ?? ''}`
+    return `${width}|${a.ok}|${a.mode ?? ''}|${a.control ?? false}|${c.w}x${c.h}|${this.o.card?.() ?? DEFAULT_CARD}|${this.o.mathColor?.() ?? DEFAULT_MATH}|${this.o.mathCard?.() ?? ''}`
   }
 
   private remember(text: string, d: Done): void {
@@ -397,7 +417,9 @@ export class Renderer {
     const mathColor = this.o.mathColor?.() ?? DEFAULT_MATH
     const mathCard = this.o.mathCard?.() ?? null
     const indent = b.kind === 'math' ? this.indent.math : this.indent.figure
-    const geom = `${width}|${cell.w}x${cell.h}|${indent}|${card}|${mathColor}`
+    // Pixels drawn per pixel of the cell size.
+    const density = this.available().control ? Math.max(1, Math.round(CONTROL_CELL_W / cell.w)) : 1
+    const geom = `${width}|${cell.w}x${cell.h}x${density}|${indent}|${card}|${mathColor}`
 
     let key: string
     let expensive = false
@@ -412,7 +434,7 @@ export class Renderer {
       const digest = createHash('sha256').update((b.kind === 'fence' ? b.lang : '$$') + '\0' + b.body).digest('hex')
       expensive = b.kind === 'math'
       skey = `${b.kind === 'fence' ? b.lang : 'math'}|${digest}|${card}|${mathColor}`
-      key = `${skey}|${width}|${cell.w}x${cell.h}|${indent}|${mathCard ?? ''}`
+      key = `${skey}|${width}|${cell.w}x${cell.h}x${density}|${indent}|${mathCard ?? ''}`
       if (b.kind === 'math') {
         make = () => {
           const m = mathToSvg(b.body, mathColor, true, this.cacheDir)
@@ -490,7 +512,7 @@ export class Renderer {
         src.style === 'math'
           ? layoutMath(src.vw, src.vh, width, cell, indent, mathCard !== null)
           : computeLayout(src.vw, src.vh, width, cell, src.maxScale, indent)
-      return layout && { svg: src.svg, layout, bg: src.style === 'math' ? mathCard : card, cacheDir: this.cacheDir }
+      return layout && { svg: src.svg, layout: denser(layout, density), bg: src.style === 'math' ? mathCard : card, cacheDir: this.cacheDir }
     }
     const rasterAsync = async (src: Source): Promise<boolean> => {
       const ro = finish(src)

@@ -79,6 +79,13 @@ export function layout(vw: number, vh: number, width: number, cell: Cell, maxSca
   return indentedUnlessShrunk(fit, indent).l
 }
 
+// The same cells filled with k times the pixels. The terminal scales the image
+// to its cells, so only the sharpness changes.
+export function denser(l: Layout, k: number): Layout {
+  if (k === 1) return l
+  return { cols: l.cols, rows: l.rows, pxW: l.pxW * k, pxH: l.pxH * k, fitW: l.fitW * k, fitH: l.fitH * k, left: l.left * k, top: l.top * k, cardX: l.cardX * k }
+}
+
 // Display math is set at 0.8 em per cell height, which roughly matches the
 // terminal font's own letters, and shrunk only when it would
 // overflow the box. vw and vh are in MathJax's 1000-units-per-em space.
