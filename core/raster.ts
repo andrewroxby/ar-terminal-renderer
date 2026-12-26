@@ -2,7 +2,8 @@
 // Failures are remembered as <key>.fail so later sessions skip them.
 //
 // A card is a rect drawn under the figure in a wrapper SVG, so the page stays
-// transparent left of it (the indent).
+// transparent left of it (the indent). A figure that is linked to keeps that
+// wrapper beside its PNG, as <key>.svg, for a viewer to draw at any size.
 
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
@@ -20,8 +21,8 @@ export function defaultCacheDir(): string {
   return join(process.env.TMPDIR || tmpdir(), 'ar-term-render')
 }
 
-// Deletes cached PNGs, converted sources, failure markers and stray temp files older than
-// maxAge. Returns how many went.
+// Deletes cached PNGs, drawings, converted sources, failure markers and stray temp
+// files older than maxAge. Returns how many went.
 export function sweep(dir: string, maxAgeMs = CACHE_MAX_AGE_MS, now = Date.now()): number {
   let n = 0
   let names: string[]
@@ -31,7 +32,7 @@ export function sweep(dir: string, maxAgeMs = CACHE_MAX_AGE_MS, now = Date.now()
     return 0
   }
   for (const name of names) {
-    if (!/\.(png|fail|tmp|json)$/.test(name)) continue
+    if (!/\.(png|svg|fail|tmp|json)$/.test(name)) continue
     const p = join(dir, name)
     try {
       if (now - statSync(p).mtimeMs > maxAgeMs) {
@@ -68,13 +69,13 @@ export interface RasterOptions {
 
 type Lookup = { state: 'hit'; path: string } | { state: 'fail' } | { state: 'miss' }
 
-function paths(o: RasterOptions): { png: string; fail: string } {
+function paths(o: RasterOptions): { png: string; svg: string; fail: string } {
   const l = o.layout
   const key = createHash('sha256')
     .update(JSON.stringify([o.svg, o.bg, l.pxW, l.pxH, l.fitW, l.fitH, l.left, l.top, l.cardX]))
     .digest('hex')
   const base = join(o.cacheDir, key)
-  return { png: `${base}.png`, fail: `${base}.fail` }
+  return { png: `${base}.png`, svg: `${base}.svg`, fail: `${base}.fail` }
 }
 
 // Failure markers for work that has no SVG to key them on, such as a Mermaid
@@ -127,22 +128,39 @@ function pageArgs(l: Layout): string[] {
   ]
 }
 
-// What goes to rsvg-convert. Without a card the figure is placed on the
-// transparent page by its flags. With one, a wrapper SVG holds the card rect
-// and the figure as a nested <svg> at its place, and rsvg draws the wrapper
-// at page size.
-function job(o: RasterOptions): { svg: string; args: string[] } {
+// The figure on its card, as one SVG the size of the page from `left` on. The
+// figure is a nested <svg> at its place.
+function onCard(o: RasterOptions, bg: string, left: number): string {
   const l = o.layout
-  if (!o.bg) return { svg: o.svg, args: pageArgs(l) }
-  const fill = o.bg.replace(/[^#\w(),.% -]/g, '')
+  const fill = bg.replace(/[^#\w(),.% -]/g, '')
   const place = `x="${l.left}" y="${l.top}" width="${l.fitW}" height="${l.fitH}"`
   const inner = o.svg.replace(/<svg\b[^>]*>/i, (tag) =>
     tag.replace(/\s(?:x|y|width|height)\s*=\s*(?:"[^"]*"|'[^']*')/gi, '').replace(/^<svg\b/i, `<svg ${place}`),
   )
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${l.pxW}" height="${l.pxH}" viewBox="0 0 ${l.pxW} ${l.pxH}">` +
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${l.pxW - left}" height="${l.pxH}" viewBox="${left} 0 ${l.pxW - left} ${l.pxH}">` +
     `<rect x="${l.cardX}" y="0" width="${l.pxW - l.cardX}" height="${l.pxH}" fill="${fill}"/>${inner}</svg>`
-  return { svg, args: ['-f', 'png', '-w', String(l.pxW), '-h', String(l.pxH)] }
+  )
+}
+
+// What goes to rsvg-convert. Without a card the figure is placed on the
+// transparent page by its flags. With one, rsvg draws the wrapper at page size.
+function job(o: RasterOptions): { svg: string; args: string[] } {
+  const l = o.layout
+  if (!o.bg) return { svg: o.svg, args: pageArgs(l) }
+  return { svg: onCard(o, o.bg, 0), args: ['-f', 'png', '-w', String(l.pxW), '-h', String(l.pxH)] }
+}
+
+// Saves what the PNG shows, without the indent, and returns its path. Null
+// when it cannot be written.
+export function keepDrawing(o: RasterOptions): string | null {
+  const path = paths(o).svg
+  try {
+    const now = new Date()
+    utimesSync(path, now, now)
+    return path
+  } catch {}
+  return store(path, Buffer.from(o.bg ? onCard(o, o.bg, o.layout.cardX) : o.svg)) ? path : null
 }
 
 // rsvg runs in an empty directory of its own with the SVG on stdin, so a

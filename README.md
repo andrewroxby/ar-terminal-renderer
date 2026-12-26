@@ -90,6 +90,15 @@ sanitized again on read. A new process (or a resumed session) that meets a known
 formula never loads MathJax and a known diagram never starts the layout worker.
 Bench numbers: `bench/README.md`.
 
+## Links on pictures
+
+Each row of an SVG, Mermaid or PNG picture carries an OSC 8 link to a `file://`
+address ending in `#picture`, so that a terminal or an editor can open the
+picture larger on a click. A PNG line links to its own file. A figure links to
+its drawing, saved as `<key>.svg` beside its PNG and swept with it, so it is
+sharp at any size. Display math has no link. tmux passes the link on when the
+client's `terminal-features` include `hyperlinks`.
+
 ## Math and Mermaid
 
 - **Display math** (`$$…$$` or `\[…\]` opening a line, closing a line, no

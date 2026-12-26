@@ -10,10 +10,10 @@ import { defaultRun, defaultRunAsync, detectGraphics, detectGraphicsAsync, inden
 import { DEFAULT_CELL, denser, layout as computeLayout, layoutMath, type Cell, type Layout } from './layout.ts'
 import { mathLoaded, mathToSvg } from './math.ts'
 import { MermaidRunner, mermaidAvailable, mermaidStamp, refuseMermaid } from './mermaid.ts'
-import { placeholderRows, transmit, transmitFile } from './kitty.ts'
+import { linkRows, placeholderRows, transmit, transmitFile } from './kitty.ts'
 import { tryLock } from './lock.ts'
 import { Lru } from './lru.ts'
-import { defaultCacheDir, lookup, marked, mark, render as rasterize, renderAsync, sweepDaily, type RasterOptions } from './raster.ts'
+import { defaultCacheDir, keepDrawing, lookup, marked, mark, render as rasterize, renderAsync, sweepDaily, type RasterOptions } from './raster.ts'
 import { scan, type Block } from './scan.ts'
 import { srcGet, srcKey, srcPut } from './srccache.ts'
 import { sanitizeSvg } from './svg.ts'
@@ -576,7 +576,10 @@ export class Renderer {
       this.memo.set(key, null)
       return null
     }
-    const d = this.figure(hit.path, ro.layout.cols, ro.layout.rows)
+    // What a click on the picture opens: a PNG line's own file, or a figure's
+    // drawing. Math is text-sized and carries no link.
+    const opens = b.kind === 'image' ? b.path : b.kind === 'fence' ? keepDrawing(ro) : null
+    const d = this.figure(hit.path, ro.layout.cols, ro.layout.rows, opens)
     if (!d) {
       this.memo.set(key, null)
       return null
@@ -607,14 +610,14 @@ export class Renderer {
     return hit
   }
 
-  private figure(png: string, cols: number, rows: number): Drawn | null {
+  private figure(png: string, cols: number, rows: number, opens: string | null): Drawn | null {
     const k = figKey(png, cols, rows)
     const have = this.figures.get(k)
     if (have) return have
     const id = this.allocate()
-    const lines = placeholderRows(id, cols, rows)
-    if (lines.length === 0) return null
-    const d: Drawn = { id, png, cols, rows, lines }
+    const plain = placeholderRows(id, cols, rows)
+    if (plain.length === 0) return null
+    const d: Drawn = { id, png, cols, rows, lines: opens ? linkRows(plain, opens) : plain }
     this.figures.set(k, d)
     return d
   }

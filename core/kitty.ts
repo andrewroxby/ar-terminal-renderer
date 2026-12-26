@@ -39,6 +39,16 @@ export function transmitFile(id: number, path: string, cols: number, rows: numbe
   return apc(`a=T,U=1,f=100,t=f,q=2,i=${id},c=${cols},r=${rows}`, Buffer.from(path).toString('base64'), tmux)
 }
 
+// An OSC 8 link on each row, so that a click on the picture can open its file.
+// #picture says the file is what is drawn there. The path is percent-encoded
+// down to letters, digits, - and /, and the sequence ends with BEL, because
+// Markdown would otherwise read parts of either as its own marks.
+export function linkRows(rows: string[], path: string): string[] {
+  const safe = path.replace(/[^A-Za-z0-9/-]/gu, (c) => [...Buffer.from(c)].map((b) => `%${b.toString(16).padStart(2, '0')}`).join(''))
+  const open = `${ESC}]8;;file://${safe}#picture\x07`
+  return rows.map((row) => `${open}${row}${ESC}]8;;\x07`)
+}
+
 // The image id rides in the foreground color, so rows carry a truecolor SGR.
 export function placeholderRows(id: number, cols: number, rows: number): string[] {
   const fg = `${ESC}[38;2;${(id >> 16) & 255};${(id >> 8) & 255};${id & 255}m`

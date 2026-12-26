@@ -74,7 +74,7 @@ test('sweepDaily sweeps once, then not again until a day has passed', () => {
   const a = stale('a.png')
   assert.equal(sweepDaily(dir), 1)
   assert.ok(!existsSync(a))
-  const b = stale('b.png')
+  const b = stale('b.svg')
   assert.equal(sweepDaily(dir), 0, 'the stamp is fresh')
   assert.ok(existsSync(b))
   assert.equal(sweepDaily(dir, Date.now() + 25 * 3600 * 1000), 1)

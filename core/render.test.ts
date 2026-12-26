@@ -1,9 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { crc32, deflateSync } from 'node:zlib'
 import { Renderer, type Options } from './render.ts'
 import { PLACEHOLDER } from './kitty.ts'
@@ -29,6 +30,11 @@ function setup(env: NodeJS.ProcessEnv = { AR_TERM_RENDER_IMAGES: '1' }, extra: P
 }
 
 const rowsOf = (s: string) => s.split('\n').filter((l) => l.includes(PLACEHOLDER))
+// The file a row's link opens, or null for a row with no link.
+const opens = (row: string) => {
+  const uri = /\x1b\]8;;(file:[^\x07]*)#picture\x07/.exec(row)?.[1]
+  return uri ? fileURLToPath(uri) : null
+}
 
 test('svg fence becomes placeholder rows, transmitted once, stable across rebuilds', opts, () => {
   const { r, writes, done } = setup()
@@ -48,6 +54,23 @@ test('svg fence becomes placeholder rows, transmitted once, stable across rebuil
   assert.equal(lines.at(-2), '')
   assert.equal(lines.at(-1), 'After')
   done()
+})
+
+test('a figure links to a drawing of what its cells show', opts, () => {
+  for (const indent of ['0', '2']) {
+    const { r, writes, done } = setup({ AR_TERM_RENDER_IMAGES: '1', AR_TERM_RENDER_INDENT: indent })
+    const rows = rowsOf(r.transform(fence('Box'), { width: 80 }))
+    const file = opens(rows[0]!)!
+    assert.ok(file.endsWith('.svg'))
+    assert.ok(rows.every((row) => opens(row) === file), 'every row is linked')
+    const sent = Buffer.from([...writes.join('').matchAll(/_G[^;]*;([^\x1b]*)/g)].map((m) => m[1]).join(''), 'base64')
+    const drawn = spawnSync('rsvg-convert', ['-f', 'png'], { input: readFileSync(file) }).stdout as Buffer
+    const size = (png: Buffer) => [png.readUInt32BE(16), png.readUInt32BE(20)]
+    // With no indent the drawing is the picture itself. An indent is left out.
+    if (indent === '0') assert.deepEqual(drawn, sent)
+    else assert.ok(size(drawn)[0]! < size(sent)[0]! && size(drawn)[1] === size(sent)[1])
+    done()
+  }
 })
 
 test('under tmux the transmit is wrapped', opts, () => {
@@ -85,7 +108,7 @@ test('a control client gets twice the pixels in the same cells', opts, () => {
     const made = setup({ TMUX: '/tmp/x,1,0' }, { run: (_c, a) => (a[0] === 'list-clients' ? (control ? '1 attached' : '0 attached') : a.includes('@viewer') ? 'graphics=inline' : null), cellFallback: () => ({ w: 9, h: 18 }) })
     const out = made.r.transform(fence('Box'), { width: 55 })
     const png = Buffer.from([...made.writes.join('').matchAll(/_G[^;]*;([^\x1b]*)/g)].map((m) => m[1]).join(''), 'base64')
-    return { rows: out.replace(/38;2;[0-9;]+m/g, ''), w: png.readUInt32BE(16), h: png.readUInt32BE(20) }
+    return { rows: out.replace(/38;2;[0-9;]+m|\x1b\]8;;[^\x07]*\x07/g, ''), w: png.readUInt32BE(16), h: png.readUInt32BE(20) }
   }
   const terminal = draw(false)
   const phone = draw(true)
@@ -166,9 +189,12 @@ test('rendered PNG is cached on disk and reused by a second renderer', opts, () 
   const cache = join(dir, 'cache')
   const before = readdirSync(cache).filter((f) => f.endsWith('.png'))
   assert.equal(before.length, 1)
+  // A PNG cached before drawings were kept gets one.
+  for (const f of readdirSync(cache)) if (f.endsWith('.svg')) unlinkSync(join(cache, f))
   const r2 = new Renderer({ write: () => {}, env: { AR_TERM_RENDER_IMAGES: '1' }, run: () => null, cacheDir: cache })
-  r2.transform(fence('Box'), { width: 80 })
+  const out = r2.transform(fence('Box'), { width: 80 })
   assert.deepEqual(readdirSync(cache).filter((f) => f.endsWith('.png')), before)
+  assert.ok(existsSync(opens(rowsOf(out)[0]!)!))
   done()
 })
 
@@ -343,21 +369,26 @@ test('a PNG that would decode past 50M pixels, a fifo and a directory are refuse
 // Pi's real Markdown component must keep one placeholder row per line, with
 // the id color, and count each cell as one column.
 const PI_TUI = process.env.PI_TUI_PATH ?? '/opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-tui/dist/index.js'
-test('pi-tui Markdown keeps placeholder rows intact', { skip: hasRsvg && existsSync(PI_TUI) ? false : 'rsvg or pi-tui missing' }, async () => {
+test('pi-tui Markdown keeps placeholder rows and their links intact', { skip: hasRsvg && existsSync(PI_TUI) ? false : 'rsvg or pi-tui missing' }, async () => {
   const { Markdown, visibleWidth } = await import(PI_TUI)
-  const { r, done } = setup()
-  const out = r.transform(`Intro\n${fence('Box')}\nOutro`, { width: 78 })
+  const { r, dir, done } = setup()
+  // A name Markdown would eat: emphasis, math, a bare link and an address.
+  const shot = join(dir, 'a b_1_*x* `c` $z$ ~w~ [v] www.u.example @h &amp; #2.png')
+  writeFileSync(shot, spawnSync('rsvg-convert', ['-f', 'png', '-w', '60', '-h', '30'], { input: SVG('x') }).stdout)
+  const out = r.transform(`Intro\n${fence('Box')}\n![shot](${shot})\nOutro`, { width: 78 })
   const rows = rowsOf(out)
+  assert.equal(opens(rows.at(-1)!), shot, 'a PNG line links to its own file')
   const identity = (x: string) => x
   const theme = new Proxy({}, { get: () => identity })
   const lines: string[] = new Markdown(out.trim(), 1, 0, theme, undefined, {}).render(80)
   const drawn = lines.filter((l) => l.includes(PLACEHOLDER))
   assert.equal(drawn.length, rows.length)
-  const cols = [...rows[0]!.matchAll(new RegExp(PLACEHOLDER, 'g'))].length
-  for (const l of drawn) {
+  const cells = (l: string) => [...l.matchAll(new RegExp(PLACEHOLDER, 'g'))].length
+  for (const [i, l] of drawn.entries()) {
     assert.match(l, /\x1b\[38;2;\d+;\d+;\d+m/)
-    assert.equal([...l.matchAll(new RegExp(PLACEHOLDER, 'g'))].length, cols)
+    assert.equal(cells(l), cells(rows[i]!))
     assert.equal(visibleWidth(l), 80)
+    assert.equal(opens(l), opens(rows[i]!))
   }
   assert.ok(lines.some((l) => l.includes('Intro')) && lines.some((l) => l.includes('Outro')))
   done()
@@ -378,6 +409,7 @@ test('display math becomes rows with no card; the $$ text is gone', opts, () => 
   const lines = out.split('\n')
   assert.equal(lines[0], 'Before')
   assert.equal(lines.at(-1), 'After')
+  assert.ok(!out.includes('\x1b]8;'), 'math carries no link')
   done()
 })
 
@@ -426,6 +458,7 @@ test('mermaid fence stays as written, then is drawn on the card once the worker 
   assert.ok(rowsOf(out).length >= 2)
   assert.equal(writes.length, 1)
   assert.equal(r.transform(md, { width: 80 }), out)
+  assert.ok(existsSync(opens(rowsOf(out)[0]!)!), 'its drawing is kept and linked')
   r.forget()
   done()
 })
